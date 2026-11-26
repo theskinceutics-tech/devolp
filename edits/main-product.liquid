@@ -1,0 +1,678 @@
+{%- comment -%}
+  PRODUCT PAGE
+  Self-contained: markup + styles live in this file. Replacing this one file is
+  enough — no other theme file needs editing.
+
+  Three real bugs are fixed here:
+
+  1. "UNAVAILABLE" on a product that is in stock
+     assets/product.js builds the current selection from [data-option-index]
+     groups. A single-variant product renders no option groups, so the
+     selection array is empty, findVariant() matches nothing, and the button is
+     disabled with the "Unavailable" label. The inline script at the bottom of
+     this file re-asserts the true state from Liquid.
+
+  2. Tabs did not switch
+     assets/global.js looks for [data-tab-btn] INSIDE the [data-tabs] element.
+     The tab buttons used to sit outside it, so no click handler was ever
+     attached. data-tabs now wraps both the nav and the panels.
+
+  3. Quantity ignored by "Buy it now"
+     The payment button lives in its own form, which carried no quantity field,
+     so checkout always received 1. It now has one, mirrored from the stepper.
+
+  Everything visible is controlled from Theme editor → Product page settings.
+{%- endcomment -%}
+
+{%- liquid
+  assign v = product.selected_or_first_available_variant
+  assign s = section.settings
+  assign short_desc_len = s.short_description_length | default: 220
+-%}
+
+{% style %}
+  #product-{{ section.id }} .product-info__title {
+    font-size: {{ s.title_size_mobile | default: 22 }}px;
+    line-height: 1.2;
+    margin-bottom: 10px;
+  }
+  @media (min-width: 768px) {
+    #product-{{ section.id }} .product-info__title { font-size: {{ s.title_size_desktop | default: 28 }}px; }
+  }
+
+  /* "Available:" etc. were light grey and hard to read. */
+  #product-{{ section.id }} .product-info__meta-label {
+    color: rgb(var(--color-text));
+    font-weight: 500;
+  }
+  #product-{{ section.id }} .product-info__stock--in { color: rgb(var(--color-success, 46,46,46)); font-weight: 500; }
+  #product-{{ section.id }} .product-info__stock--out { color: rgb(var(--color-sale)); font-weight: 500; }
+
+  /* Add to Cart: white with black text, matching the quantity stepper beside
+     it. Same 52px height the disabled button already had. */
+  #product-{{ section.id }} .product-form__add-btn {
+    flex: 1;
+    height: 52px;
+    min-height: 52px;
+    border-radius: var(--radius-pill);
+    {% if s.atc_style == 'white' %}
+      background: #fff;
+      color: rgb(var(--color-text));
+      border: 1px solid rgba(var(--color-border), 1);
+    {% else %}
+      background: rgb(var(--color-text));
+      color: #fff;
+      border: 1px solid rgb(var(--color-text));
+    {% endif %}
+    transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+  }
+  #product-{{ section.id }} .product-form__add-btn:hover:not([disabled]) {
+    {% if s.atc_style == 'white' %}
+      background: rgb(var(--color-text));
+      color: #fff;
+      border-color: rgb(var(--color-text));
+    {% else %}
+      background: #fff;
+      color: rgb(var(--color-text));
+    {% endif %}
+  }
+  #product-{{ section.id }} .product-form__add-btn[disabled] {
+    background: #f2f2f2;
+    color: rgb(var(--color-muted));
+    border-color: rgba(var(--color-border), 1);
+    cursor: not-allowed;
+  }
+
+  #product-{{ section.id }} .product-form__row { display: flex; align-items: center; gap: 12px; }
+  #product-{{ section.id }} .quantity-selector { flex: 0 0 auto; }
+
+  {%- if s.style_payment_button -%}
+    /* Shopify's dynamic checkout button ships blue; match it to the theme. */
+    #product-{{ section.id }} .shopify-payment-button__button--unbranded {
+      background: rgb(var(--color-text));
+      color: #fff;
+      border-radius: var(--radius-pill);
+      min-height: 52px;
+      font-weight: 500;
+    }
+    #product-{{ section.id }} .shopify-payment-button__button--unbranded:hover:not([disabled]) {
+      background: rgb(var(--color-accent));
+    }
+  {%- endif -%}
+
+  #product-{{ section.id }} .product-tabs__btn { cursor: pointer; }
+
+  /* Requested colour fixes: quantity, wishlist and product tabs stay black. */
+  #product-{{ section.id }} .quantity-selector,
+  #product-{{ section.id }} .quantity-selector button,
+  #product-{{ section.id }} .quantity-selector input {
+    color: #000 !important;
+  }
+
+  #product-{{ section.id }} .quantity-selector button::before,
+  #product-{{ section.id }} .quantity-selector button::after {
+    color: #000 !important;
+    border-color: #000 !important;
+  }
+
+  #product-{{ section.id }} .quantity-selector svg,
+  #product-{{ section.id }} .quantity-selector svg * {
+    color: #000 !important;
+    stroke: #000 !important;
+  }
+
+  #product-{{ section.id }} .product-form__wishlist,
+  #product-{{ section.id }} .product-form__wishlist:hover,
+  #product-{{ section.id }} .product-form__wishlist:focus-visible {
+    color: #000 !important;
+  }
+
+  #product-{{ section.id }} .product-form__wishlist svg,
+  #product-{{ section.id }} .product-form__wishlist svg * {
+    color: #000 !important;
+    stroke: #000 !important;
+  }
+
+  #product-{{ section.id }} .product-tabs__btn,
+  #product-{{ section.id }} .product-tabs__btn.is-active,
+  #product-{{ section.id }} .product-accordion-trigger,
+  #product-{{ section.id }} .product-accordion-trigger:hover,
+  #product-{{ section.id }} .product-accordion-trigger:focus-visible {
+    color: #000 !important;
+  }
+
+  #product-{{ section.id }} .product-tabs__btn svg,
+  #product-{{ section.id }} .product-tabs__btn svg *,
+  #product-{{ section.id }} .product-accordion-trigger svg,
+  #product-{{ section.id }} .product-accordion-trigger svg * {
+    color: #000 !important;
+    stroke: #000 !important;
+  }
+
+  /* Product images: square 1:1 frame on every screen size. The whole image
+     is shown (object-fit: contain), so packaging is never cropped. */
+  #product-{{ section.id }} .product-gallery__slide {
+    aspect-ratio: 1 / 1;
+    overflow: hidden;
+  }
+  #product-{{ section.id }} .product-gallery__slide img,
+  #product-{{ section.id }} .product-gallery__slide > svg,
+  #product-{{ section.id }} .product-gallery__slide .placeholder-media {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  #product-{{ section.id }} .product-gallery__thumb {
+    aspect-ratio: 1 / 1;
+    overflow: hidden;
+  }
+  #product-{{ section.id }} .product-gallery__thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  /* Equal mobile page padding and no right-side overflow. */
+  @media screen and (max-width: 767px) {
+    #product-{{ section.id }} {
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 100%;
+      padding-left: 20px !important;
+      padding-right: 20px !important;
+    }
+
+    #product-{{ section.id }} .product {
+      box-sizing: border-box;
+      grid-template-columns: minmax(0, 1fr);
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+    }
+
+    #product-{{ section.id }} .product-gallery,
+    #product-{{ section.id }} .product-gallery__main,
+    #product-{{ section.id }} .product-info {
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      margin-left: 0 !important;
+      margin-right: 0 !important;
+    }
+
+    #product-{{ section.id }} .product-gallery__slide {
+      box-sizing: border-box;
+      flex: 0 0 100%;
+      width: 100%;
+      max-width: 100%;
+      min-width: 100% !important;
+    }
+
+    #product-{{ section.id }} .product-gallery__slide img {
+      object-fit: contain;
+      display: block;
+      width: 100%;
+      max-width: 100%;
+    }
+
+    #product-{{ section.id }} .product-form__row {
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+    }
+
+    #product-{{ section.id }} .product-form__add-btn {
+      min-width: 0;
+    }
+
+    /* Open accordion panels must grow to the full content height. */
+    #product-{{ section.id }} .product-tabs,
+    #product-{{ section.id }} .product-tabs__panel,
+    #product-{{ section.id }} .product-accordion-item {
+      overflow: visible !important;
+    }
+
+    #product-{{ section.id }} .product-accordion-panel.is-open {
+      display: block !important;
+      width: 100%;
+      height: auto !important;
+      max-height: none !important;
+      overflow: visible !important;
+      opacity: 1 !important;
+      visibility: visible !important;
+    }
+
+    #product-{{ section.id }} .product-accordion-panel.is-open .product-accordion-panel-inner {
+      height: auto !important;
+      max-height: none !important;
+      overflow: visible !important;
+    }
+  }
+{% endstyle %}
+
+<div class="page-width" style="padding-top:24px;">
+  {% render 'breadcrumbs' %}
+</div>
+
+<div
+  id="product-{{ section.id }}"
+  class="page-width"
+  style="padding-bottom:var(--space-section-mobile);"
+  data-current-product-id="{{ product.handle }}"
+>
+  <div class="product">
+    {%- comment -%} ---------------- Gallery ---------------- {%- endcomment -%}
+    <div class="product-gallery" data-product-gallery>
+      <div class="product-gallery__main" data-gallery-track>
+        <div class="carousel__track" style="gap:0;">
+          {%- for media in product.media -%}
+            <div class="product-gallery__slide" data-media-id="{{ media.id }}" style="min-width:100%;scroll-snap-align:start;">
+              {%- if media.media_type == 'video' or media.media_type == 'external_video' -%}
+                <div class="placeholder-media" style="width:100%;height:100%;">{{ media | media_tag }}</div>
+              {%- else -%}
+                <img
+                  src="{{ media | image_url: width: 1000 }}"
+                  srcset="{{ media | image_url: width: 600 }} 600w, {{ media | image_url: width: 1000 }} 1000w, {{ media | image_url: width: 1400 }} 1400w"
+                  sizes="(min-width:1024px) 55vw, 100vw"
+                  alt="{{ media.alt | escape }}"
+                  width="{{ media.width }}"
+                  height="{{ media.height }}"
+                  loading="{% if forloop.first %}eager{% else %}lazy{% endif %}"
+                >
+              {%- endif -%}
+            </div>
+          {%- else -%}
+            <div class="product-gallery__slide">{{ 'product-1' | placeholder_svg_tag }}</div>
+          {%- endfor -%}
+        </div>
+      </div>
+
+      {%- if product.media.size > 1 -%}
+        <div class="product-gallery__thumbs">
+          {%- for media in product.media -%}
+            <button type="button" class="product-gallery__thumb{% if forloop.first %} is-active{% endif %}" data-thumb="{{ media.id }}">
+              <img src="{{ media.preview_image | image_url: width: 160 }}" alt="{{ media.alt | escape }}" loading="lazy">
+            </button>
+          {%- endfor -%}
+        </div>
+      {%- endif -%}
+    </div>
+
+    {%- comment -%} ---------------- Info ---------------- {%- endcomment -%}
+    <div class="product-info" data-product-info>
+      <script type="application/json" data-product-variants-json>{{ product.variants | json }}</script>
+
+      {%- if s.show_vendor and product.vendor != blank -%}
+        <div class="product-info__vendor">{{ product.vendor }}</div>
+      {%- endif -%}
+
+      <h1 class="product-info__title">{{ product.title }}</h1>
+
+      {%- if s.show_rating and product.metafields.reviews.rating.value -%}
+        <div class="product-info__rating">
+          {%- for i in (1..5) -%}{% render 'icon', name: 'star' %}{%- endfor -%}
+          <span class="text-muted">({{ product.metafields.reviews.rating_count }} reviews)</span>
+        </div>
+      {%- endif -%}
+
+      <div class="product-info__price">
+        <span data-product-price>{{ v.price | money }}</span>
+        <s
+          data-product-compare-price
+          class="text-muted"
+          style="margin-left:8px;font-size:15px;{% unless v.compare_at_price > v.price %}display:none;{% endunless %}"
+        >{{ v.compare_at_price | money }}</s>
+      </div>
+
+      {%- if s.show_availability or s.show_tags or s.show_sku or s.show_category -%}
+        <div class="product-info__meta">
+          {%- if s.show_availability -%}
+            <div>
+              <span class="product-info__meta-label">{{ 'products.product.available' | t }}:</span>
+              {%- if v.available -%}
+                <span class="product-info__stock--in" data-product-stock>{{ 'general.in_stock' | t }}</span>
+              {%- else -%}
+                <span class="product-info__stock--out" data-product-stock>{{ 'general.out_of_stock' | t }}</span>
+              {%- endif -%}
+            </div>
+          {%- endif -%}
+
+          {%- if s.show_tags and product.tags.size > 0 -%}
+            <div><span class="product-info__meta-label">{{ 'products.product.tags' | t }}:</span> {{ product.tags | join: ', ' }}</div>
+          {%- endif -%}
+
+          {%- if s.show_sku -%}
+            <div><span class="product-info__meta-label">{{ 'products.product.sku' | t }}:</span> <span data-product-sku>{{ v.sku }}</span></div>
+          {%- endif -%}
+
+          {%- if s.show_category and product.collections.size > 0 -%}
+            <div class="product-info__categories">
+              <span class="product-info__meta-label">{{ 'products.product.category' | t }}:</span>
+              {%- for c in product.collections limit: 6 -%}<a href="{{ c.url }}">{{ c.title }}</a>{%- unless forloop.last %}, {% endunless -%}{%- endfor -%}
+            </div>
+          {%- endif -%}
+        </div>
+      {%- endif -%}
+
+      {%- if s.show_short_description -%}
+        <div class="product-info__desc">{{ product.description | strip_html | truncate: short_desc_len }}</div>
+      {%- endif -%}
+
+      {%- comment -%} ---------------- Buy box ---------------- {%- endcomment -%}
+      <form data-product-form>
+        <input type="hidden" name="id" value="{{ v.id }}">
+
+        {%- unless product.has_only_default_variant -%}
+          {%- for option in product.options_with_values -%}
+            <div class="product-form__option" data-option-index="{{ forloop.index0 }}">
+              <div class="product-form__option-label">
+                <span>{{ option.name }}</span>
+                <span class="selected-value">{{ option.selected_value }}</span>
+              </div>
+              {%- assign option_downcase = option.name | downcase -%}
+              {%- if option_downcase == 'color' or option_downcase == 'colour' -%}
+                <div class="variant-swatches">
+                  {%- for value in option.values -%}
+                    <span class="variant-swatch{% if value == option.selected_value %} is-selected{% endif %}" data-option-value="{{ value }}" title="{{ value }}" style="background-color: var(--swatch-{{ value | handle }}, #ddd); cursor:pointer;" role="button" tabindex="0"></span>
+                  {%- endfor -%}
+                </div>
+              {%- elsif option.values.size > 7 -%}
+                <select class="variant-select" data-option-index="{{ forloop.index0 }}">
+                  {%- for value in option.values -%}
+                    <option value="{{ value }}" {% if value == option.selected_value %}selected{% endif %}>{{ value }}</option>
+                  {%- endfor -%}
+                </select>
+              {%- else -%}
+                <div class="variant-pills">
+                  {%- for value in option.values -%}
+                    <button type="button" class="variant-pill{% if value == option.selected_value %} is-selected{% endif %}" data-option-value="{{ value }}">{{ value }}</button>
+                  {%- endfor -%}
+                </div>
+              {%- endif -%}
+            </div>
+          {%- endfor -%}
+        {%- endunless -%}
+
+        <div class="product-form__row">
+          {% render 'quantity-selector', name: 'quantity', value: 1, min: 1 %}
+          <button
+            type="submit"
+            class="btn product-form__add-btn"
+            data-add-to-cart-btn
+            data-add-text="{{ 'products.product.add_to_cart' | t }}"
+            data-sold-out-text="{{ 'products.product.sold_out' | t }}"
+            data-unavailable-text="{{ 'products.product.unavailable' | t }}"
+            {% unless v.available %}disabled{% endunless %}
+          >
+            <span class="btn-label">{% if v.available %}{{ 'products.product.add_to_cart' | t }}{% else %}{{ 'products.product.sold_out' | t }}{% endif %}</span>
+            {% render 'loading-spinner' %}
+          </button>
+          {%- if settings.card_show_wishlist -%}
+            <button type="button" class="btn--icon product-form__wishlist" data-wishlist-toggle="{{ product.handle }}" aria-label="{{ 'products.product.add_to_wishlist' | t }}" aria-pressed="false" style="width:52px;height:52px;flex:0 0 auto;">
+              {% render 'icon', name: 'heart' %}
+            </button>
+          {%- endif -%}
+        </div>
+      </form>
+
+      {%- if s.show_dynamic_checkout and v.available -%}
+        {%- comment -%}
+          "Buy it now" submits THIS form, not the one above it. Without a
+          quantity field it always sent 1 to checkout, whatever the stepper
+          said. The hidden input below is mirrored from the main quantity box
+          by the script at the bottom of this file.
+        {%- endcomment -%}
+        <div class="product-form__dynamic-checkout">
+          {%- form 'product', product, id: 'DynamicCheckoutForm' -%}
+            <input type="hidden" name="id" value="{{ v.id }}">
+            <input type="hidden" name="quantity" value="1" data-dynamic-qty>
+            {{ form | payment_button }}
+          {%- endform -%}
+        </div>
+      {%- endif -%}
+
+      {%- if s.shipping_note != blank -%}
+        <div class="product-shipping-note">
+          {% render 'icon', name: 'truck', class: 'icon icon--sm' %}
+          <span>{{ s.shipping_note }}</span>
+        </div>
+      {%- endif -%}
+
+      {%- if s.show_share or s.show_ask_question or s.show_faq_link -%}
+        <div class="product-info__actions-row">
+          {%- if s.show_share -%}
+            <button type="button" class="product-info__action-link" data-share-link>
+              {% render 'icon', name: 'arrow-right', class: 'icon icon--sm' %} {{ 'products.product.share' | t }}
+            </button>
+          {%- endif -%}
+          {%- if s.show_ask_question and settings.product_show_ask_question -%}
+            <button type="button" class="product-info__action-link" data-modal-open="ask-question-modal">
+              {% render 'icon', name: 'mail', class: 'icon icon--sm' %} {{ 'products.product.ask_a_question' | t }}
+            </button>
+          {%- endif -%}
+          {%- if s.show_faq_link -%}
+            <a href="{{ pages.faq.url | default: '/pages/faq' }}" class="product-info__action-link">
+              {% render 'icon', name: 'check-circle', class: 'icon icon--sm' %} {{ 'products.product.faq' | t }}
+            </a>
+          {%- endif -%}
+        </div>
+      {%- endif -%}
+
+      {%- if s.show_benefits -%}
+        <div class="product-benefits">
+          <div class="product-benefit">{% render 'icon', name: 'truck' %}<span>{{ s.benefit_1 }}</span></div>
+          <div class="product-benefit">{% render 'icon', name: 'return' %}<span>{{ s.benefit_2 }}</span></div>
+          <div class="product-benefit">{% render 'icon', name: 'support' %}<span>{{ s.benefit_3 }}</span></div>
+        </div>
+      {%- endif -%}
+
+      {%- comment -%}
+        data-tabs wraps BOTH the nav and the panels — global.js only binds
+        buttons found inside it. This is the tab-switching fix.
+      {%- endcomment -%}
+      <div class="product-tabs" data-tabs>
+        <div class="product-tabs__nav">
+          <button type="button" class="product-tabs__btn is-active" data-tab-btn="description">{{ 'products.product.description' | t }}</button>
+          {%- if s.delivery_policy_text != blank -%}
+            <button type="button" class="product-tabs__btn" data-tab-btn="delivery">{{ 'products.product.delivery_policy' | t }}</button>
+          {%- endif -%}
+          {%- if s.shipping_returns_text != blank -%}
+            <button type="button" class="product-tabs__btn" data-tab-btn="shipping">{{ 'products.product.shipping_returns' | t }}</button>
+          {%- endif -%}
+          {%- for block in section.blocks -%}
+            {%- if block.type == 'custom_tab' -%}
+              <button type="button" class="product-tabs__btn" data-tab-btn="custom-{{ block.id }}">{{ block.settings.title }}</button>
+            {%- endif -%}
+          {%- endfor -%}
+        </div>
+
+        <div class="product-tabs__panel is-active" data-tab-panel="description">
+          <div class="product-accordion-item">
+            <button type="button" class="product-accordion-trigger" aria-expanded="true" aria-controls="acc-desc">{{ 'products.product.description' | t }}{% render 'icon', name: 'plus', class: 'icon icon--sm' %}</button>
+            <div class="product-accordion-panel is-open" id="acc-desc"><div class="product-accordion-panel-inner">{{ product.description }}</div></div>
+          </div>
+        </div>
+
+        {%- if s.delivery_policy_text != blank -%}
+          <div class="product-tabs__panel" data-tab-panel="delivery">
+            <div class="product-accordion-item">
+              <button type="button" class="product-accordion-trigger" aria-expanded="false" aria-controls="acc-delivery">{{ 'products.product.delivery_policy' | t }}{% render 'icon', name: 'plus', class: 'icon icon--sm' %}</button>
+              <div class="product-accordion-panel" id="acc-delivery"><div class="product-accordion-panel-inner">{{ s.delivery_policy_text }}</div></div>
+            </div>
+          </div>
+        {%- endif -%}
+
+        {%- if s.shipping_returns_text != blank -%}
+          <div class="product-tabs__panel" data-tab-panel="shipping">
+            <div class="product-accordion-item">
+              <button type="button" class="product-accordion-trigger" aria-expanded="false" aria-controls="acc-ship">{{ 'products.product.shipping_returns' | t }}{% render 'icon', name: 'plus', class: 'icon icon--sm' %}</button>
+              <div class="product-accordion-panel" id="acc-ship"><div class="product-accordion-panel-inner">{{ s.shipping_returns_text }}</div></div>
+            </div>
+          </div>
+        {%- endif -%}
+
+        {%- for block in section.blocks -%}
+          {%- if block.type == 'custom_tab' -%}
+            <div class="product-tabs__panel" data-tab-panel="custom-{{ block.id }}">
+              <div class="product-accordion-item">
+                <button type="button" class="product-accordion-trigger" aria-expanded="false" aria-controls="acc-{{ block.id }}">{{ block.settings.title }}{% render 'icon', name: 'plus', class: 'icon icon--sm' %}</button>
+                <div class="product-accordion-panel" id="acc-{{ block.id }}"><div class="product-accordion-panel-inner">{{ block.settings.content }}</div></div>
+              </div>
+            </div>
+          {%- endif -%}
+        {%- endfor -%}
+      </div>
+    </div>
+  </div>
+</div>
+
+{%- if settings.product_sticky_atc -%}
+  <div class="sticky-atc" data-sticky-atc>
+    <div class="sticky-atc__media">{%- if product.featured_image -%}<img src="{{ product.featured_image | image_url: width: 100 }}" alt="{{ product.title | escape }}">{%- endif -%}</div>
+    <div class="sticky-atc__info">
+      <div class="sticky-atc__title">{{ product.title }}</div>
+      <div class="sticky-atc__price">{{ v.price | money }}</div>
+    </div>
+    <button type="button" class="btn" data-sticky-atc-submit>{{ 'products.product.add_to_cart' | t }}</button>
+  </div>
+{%- endif -%}
+
+{% render 'ask-question-modal', product: product %}
+
+<script>
+  /* Fix for the "Unavailable" button on in-stock products.
+
+     assets/product.js derives the selected variant from [data-option-index]
+     groups. A single-variant product renders none, so its selection array is
+     empty, findVariant() returns undefined, and the button gets disabled with
+     the "Unavailable" label. Liquid already knows the truth, so re-assert it
+     here — after product.js has run, and again whenever a variant changes. */
+  (function () {
+    var root = document.getElementById('product-{{ section.id }}');
+    if (!root) return;
+
+    var AVAILABLE = {{ v.available | json }};
+    var ADD_LABEL = {{ 'products.product.add_to_cart' | t | json }};
+    var SOLD_LABEL = {{ 'products.product.sold_out' | t | json }};
+    var SINGLE_VARIANT = {{ product.has_only_default_variant | json }};
+
+    function sync() {
+      var btn = root.querySelector('[data-add-to-cart-btn]');
+      if (!btn) return;
+      var label = btn.querySelector('.btn-label');
+      if (AVAILABLE) {
+        btn.disabled = false;
+        btn.removeAttribute('disabled');
+        if (label) label.textContent = ADD_LABEL;
+      } else {
+        btn.disabled = true;
+        if (label) label.textContent = SOLD_LABEL;
+      }
+    }
+
+    /* Only override for single-variant products — for multi-variant ones
+       product.js is correct and must stay in charge. */
+    if (!SINGLE_VARIANT) return;
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function () { setTimeout(sync, 0); });
+    } else {
+      setTimeout(sync, 0);
+    }
+
+    var info = root.querySelector('[data-product-info]');
+    if (info) info.addEventListener('variant:changed', function () { setTimeout(sync, 0); });
+  })();
+
+  /* Keep "Buy it now" in step with the quantity box.
+
+     The payment button lives in its own form, so it never saw the quantity
+     the customer picked and always sent 1 through to checkout. Mirror the
+     main stepper's value into that form's hidden quantity field. */
+  (function () {
+    var root = document.getElementById('product-{{ section.id }}');
+    if (!root) return;
+
+    var qtyInput = root.querySelector('form[data-product-form] input[name="quantity"]');
+    var mirror = root.querySelector('[data-dynamic-qty]');
+    if (!qtyInput || !mirror) return;
+
+    function mirrorQty() {
+      var n = parseInt(qtyInput.value, 10);
+      if (!n || n < 1) n = 1;
+      mirror.value = n;
+    }
+
+    /* 'change' covers the +/- steppers (global.js dispatches it) and 'input'
+       covers typing straight into the box. */
+    qtyInput.addEventListener('change', mirrorQty);
+    qtyInput.addEventListener('input', mirrorQty);
+    mirrorQty();
+  })();
+</script>
+
+{% schema %}
+{
+  "name": "Product",
+  "settings": [
+    { "type": "header", "content": "Title" },
+    { "type": "range", "id": "title_size_desktop", "min": 18, "max": 48, "step": 1, "unit": "px", "label": "Title size (desktop)", "default": 28 },
+    { "type": "range", "id": "title_size_mobile", "min": 16, "max": 36, "step": 1, "unit": "px", "label": "Title size (mobile)", "default": 22 },
+
+    { "type": "header", "content": "Product details" },
+    { "type": "checkbox", "id": "show_vendor", "label": "Show vendor", "default": true },
+    { "type": "checkbox", "id": "show_rating", "label": "Show rating", "default": true },
+    { "type": "checkbox", "id": "show_availability", "label": "Show availability", "default": true },
+    { "type": "checkbox", "id": "show_tags", "label": "Show tags", "default": false },
+    { "type": "checkbox", "id": "show_sku", "label": "Show SKU", "default": false },
+    { "type": "checkbox", "id": "show_category", "label": "Show category", "default": false },
+    { "type": "checkbox", "id": "show_short_description", "label": "Show short description above the buy button", "default": true },
+    { "type": "range", "id": "short_description_length", "min": 80, "max": 400, "step": 20, "unit": "ch", "label": "Short description length", "default": 220 },
+
+    { "type": "header", "content": "Buy button" },
+    {
+      "type": "select",
+      "id": "atc_style",
+      "label": "Add to cart style",
+      "options": [
+        { "value": "white", "label": "White with black text" },
+        { "value": "black", "label": "Black with white text" }
+      ],
+      "default": "white"
+    },
+    { "type": "checkbox", "id": "show_dynamic_checkout", "label": "Show Buy it now button", "default": true },
+    { "type": "checkbox", "id": "style_payment_button", "label": "Match Buy it now to theme colours", "info": "Shopify's button is blue by default.", "default": true },
+    { "type": "text", "id": "shipping_note", "label": "Shipping note", "default": "Orders ship within 4 to 7 business days." },
+
+    { "type": "header", "content": "Action links" },
+    { "type": "checkbox", "id": "show_share", "label": "Show Share", "default": true },
+    { "type": "checkbox", "id": "show_ask_question", "label": "Show Ask a Question", "default": true },
+    { "type": "checkbox", "id": "show_faq_link", "label": "Show FAQ", "default": false },
+
+    { "type": "header", "content": "Benefits row" },
+    { "type": "checkbox", "id": "show_benefits", "label": "Show benefits row", "default": true },
+    { "type": "text", "id": "benefit_1", "label": "Benefit 1", "default": "Free Shipping" },
+    { "type": "text", "id": "benefit_2", "label": "Benefit 2", "default": "Easy Returns" },
+    { "type": "text", "id": "benefit_3", "label": "Benefit 3", "default": "24/7 Support" },
+
+    { "type": "header", "content": "Tabs" },
+    { "type": "richtext", "id": "delivery_policy_text", "label": "Delivery policy", "info": "Leave empty to hide this tab.", "default": "<p>Standard delivery takes 4-7 business days. Express shipping is available at checkout.</p>" },
+    { "type": "richtext", "id": "shipping_returns_text", "label": "Shipping & Returns", "info": "Leave empty to hide this tab.", "default": "<p>We offer free returns within 30 days of delivery. Items must be unused and in their original packaging.</p>" }
+  ],
+  "blocks": [
+    {
+      "type": "custom_tab",
+      "name": "Custom tab",
+      "settings": [
+        { "type": "text", "id": "title", "label": "Tab title", "default": "Ingredients" },
+        { "type": "richtext", "id": "content", "label": "Content" }
+      ]
+    }
+  ],
+  "max_blocks": 3
+}
+{% endschema %}
